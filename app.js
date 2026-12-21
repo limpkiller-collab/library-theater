@@ -122,7 +122,11 @@
   }
   function itemDate(item) { return item.doneDate || ""; }
   function itemAdded(item) { return item.created ? String(item.created).slice(0, 10) : ""; }
+  function isRec(item) { return item && item.status === "추천"; }
+  function isDismissed(item) { return item && item.status === "관심 없음"; }
+  function isActiveItem(item) { return !isRec(item) && !isDismissed(item); }
   function listFor(mode) { return DATA[mode || state.mode] || []; }
+  function activeListFor(mode) { return listFor(mode).filter(isActiveItem); }
 
   var toastTimer = null;
   function toast(msg) {
@@ -217,6 +221,8 @@
 
   function statusKeyOf(item, mode) {
     var meta = M(mode);
+    if (isRec(item)) return "rec";
+    if (isDismissed(item)) return "dismissed";
     if (item.status === meta.doing) return "reading";
     if (item.status === meta.want) return "want";
     if (item.status === meta.done) return "done";
@@ -321,17 +327,24 @@
   }
 
   function renderSummary() {
-    var books = listFor("book").length;
-    var videos = listFor("video").length;
+    var booksList = activeListFor("book");
+    var videosList = activeListFor("video");
+    var books = booksList.length;
+    var videos = videosList.length;
     var year = String(new Date().getFullYear()) + "-";
-    var doneYear = listFor("book").concat(listFor("video")).filter(function (i) {
+    var doneYear = booksList.concat(videosList).filter(function (i) {
       return i.status === "완료" && String(itemDate(i)).indexOf(year) === 0;
     }).length;
+    var allRecs = listFor("book").filter(isRec).concat(listFor("video").filter(isRec));
+    var latestRecDate = "";
+    allRecs.forEach(function (i) { if (i.recommendDate && i.recommendDate > latestRecDate) latestRecDate = i.recommendDate; });
+    var newRecs = latestRecDate ? allRecs.filter(function (i) { return i.recommendDate === latestRecDate; }).length : 0;
     if (!DATA.book && !DATA.video && (LOADING.book || LOADING.video)) {
       $("summaryLine").textContent = "Notion에서 목록을 불러오는 중이에요";
       return;
     }
-    $("summaryLine").innerHTML = "책 <b>" + books + "권</b>과 작품 <b>" + videos + "편</b>이 쌓인 선반 · 올해 완료 <b>" + doneYear + "작품</b>";
+    $("summaryLine").innerHTML = "책 <b>" + books + "권</b>과 작품 <b>" + videos + "편</b>이 쌓인 선반 · 올해 완료 <b>" + doneYear + "작품</b>"
+      + (newRecs ? " · 새 추천 <b>" + newRecs + "작품</b>" : "");
   }
 
   function renderFieldSelect() {
@@ -350,7 +363,7 @@
         : ["보는 중인 작품이 없어요", "하단 가운데 + 버튼으로 작품을 추가하거나 상태를 보는 중으로 바꿔 보세요."],
       want: book ? ["읽고 싶은 책이 비어 있어요", "하단 가운데 + 버튼으로 마음에 드는 책을 담아 보세요."]
         : ["보고 싶은 작품이 비어 있어요", "하단 가운데 + 버튼으로 마음에 드는 작품을 담아 보세요."],
-      rec: ["추천 목록 연결 준비 중", "추천 데이터 원본과 기록 방식이 확정되면 이 자리에 추천 카드가 표시됩니다."],
+      rec: [book ? "추천 목록이 비어 있어요" : "추천 목록이 비어 있어요", book ? "주간 sam 책 추천이 도착하면 여기에 표시됩니다." : "주간 넷플릭스 영화 추천이 도착하면 여기에 표시됩니다."],
       done: book ? ["다 읽은 책이 아직 없어요", "읽고 있는 책을 완료하면 여기에 기록돼요."]
         : ["다 본 작품이 아직 없어요", "보는 중인 작품을 완료하면 여기에 기록돼요."],
       paused: book ? ["중단한 책이 없어요", "잠시 멈춤 상태의 책도 여기에 함께 모여요."]
@@ -360,11 +373,90 @@
     return '<div class="empty"><strong>' + esc(msg[0]) + '</strong><p>' + esc(msg[1]) + '</p></div>';
   }
 
+  function recCardHTML(item, mode, latestDate) {
+    var m = mode || state.mode;
+    var book = isBook(m);
+    var creator = itemCreator(item, m);
+    var isNew = !!(latestDate && item.recommendDate === latestDate);
+    var r = Number(item.rating) || 0;
+    var meta = [];
+    if (item.recommendDate) meta.push(fmtDate(item.recommendDate) + " 추천");
+    if (item.recommendSource) meta.push(item.recommendSource);
+    if (itemField(item, m)) meta.push(itemField(item, m));
+    var keepLabel = book ? "읽고 싶은 책에 담기" : "보고 싶은 작품에 담기";
+    return '<article class="card rec-card" data-card-id="' + esc(item.id) + '">'
+      + coverHTML(item, m)
+      + '<div class="card-body">'
+      + '<span class="status-line">추천' + (isNew ? '<span class="new-badge">새 추천</span>' : "") + '</span>'
+      + '<h3>' + esc(item.title) + '</h3>'
+      + (creator ? '<p class="creator">' + M(m).creatorLabel + ' · ' + esc(creator) + '</p>' : "")
+      + (r > 0 ? '<p class="rating-line"><span class="star">★</span> ' + r.toFixed(1).replace(/\.0$/, "") + ' 평점</p>' : "")
+      + (item.recommendReason ? '<p class="reason">' + esc(item.recommendReason) + '</p>' : "")
+      + (meta.length ? '<span class="meta">' + esc(meta.join(" · ")) + '</span>' : "")
+      + '<div class="rec-actions">'
+      + '<button type="button" class="btn primary" data-rec-keep="' + esc(item.id) + '">' + keepLabel + '</button>'
+      + '<button type="button" class="btn ghost" data-rec-dismiss="' + esc(item.id) + '">관심 없음</button>'
+      + '</div></div></article>';
+  }
+
+  function bindRecButtons(root) {
+    Array.prototype.forEach.call(root.querySelectorAll("[data-rec-keep]"), function (b) {
+      b.addEventListener("click", function () {
+        var id = b.getAttribute("data-rec-keep");
+        var mode = state.mode;
+        b.disabled = true;
+        b.textContent = "담는 중…";
+        API.call("setRecommendationState", mode, id, "담기")
+          .then(function (updated) {
+            var L = DATA[mode] || [];
+            for (var i = 0; i < L.length; i++) if (L[i].id === id) L[i] = updated;
+            flashId = id;
+            scrollToId = id;
+            renderCurrent();
+            toast(isBook(mode) ? "읽고 싶은 책에 담았어요." : "보고 싶은 작품에 담았어요.");
+          })
+          .catch(function (e) {
+            b.disabled = false;
+            b.textContent = isBook(mode) ? "읽고 싶은 책에 담기" : "보고 싶은 작품에 담기";
+            handleApiError(e, "담지 못했어요.");
+          });
+      });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll("[data-rec-dismiss]"), function (b) {
+      b.addEventListener("click", function () {
+        var id = b.getAttribute("data-rec-dismiss");
+        var mode = state.mode;
+        b.disabled = true;
+        b.textContent = "처리 중…";
+        API.call("setRecommendationState", mode, id, "관심 없음")
+          .then(function (updated) {
+            var L = DATA[mode] || [];
+            for (var i = 0; i < L.length; i++) if (L[i].id === id) L[i] = updated;
+            renderCurrent();
+            toast("추천 목록에서 제외했어요.");
+          })
+          .catch(function (e) {
+            b.disabled = false;
+            b.textContent = "관심 없음";
+            handleApiError(e, "처리하지 못했어요.");
+          });
+      });
+    });
+  }
+
   function sectionHTML(statusKey, list) {
     var title = M().labels[statusKey];
-    var caption = statusKey === "rec" ? "연동 대기" : (list.length + M().unit);
+    var caption = list.length + M().unit;
     var body;
     if (list.length === 0) body = emptyHTML(statusKey);
+    else if (statusKey === "rec") {
+      var latestDate = "";
+      list.forEach(function (i) { if (i.recommendDate && i.recommendDate > latestDate) latestDate = i.recommendDate; });
+      var sortedRec = list.slice().sort(function (a, b) {
+        return String(b.recommendDate || "").localeCompare(String(a.recommendDate || ""));
+      });
+      body = '<div class="cards">' + sortedRec.map(function (i) { return recCardHTML(i, state.mode, latestDate); }).join("") + '</div>';
+    }
     else if (state.layout === "card") body = '<div class="cards">' + list.map(function (i) { return cardHTML(i, state.mode); }).join("") + '</div>';
     else body = '<div class="rows">' + list.map(function (i) { return rowHTML(i, state.mode); }).join("") + '</div>';
     return '<section class="group" id="section-' + statusKey + '"><div class="group-head"><h2>' + esc(title) + '</h2>'
@@ -391,10 +483,6 @@
     var html = "";
     var shown = 0;
     keys.forEach(function (k) {
-      if (k === "rec") {
-        if (!filtering) html += sectionHTML("rec", []);
-        return;
-      }
       var list = sectionItems(k);
       if (filtering && list.length === 0) return;
       shown += list.length;
@@ -407,6 +495,7 @@
     Array.prototype.forEach.call($("listArea").querySelectorAll("[data-open]"), function (b) {
       b.addEventListener("click", function () { openEditById(b.getAttribute("data-open")); });
     });
+    bindRecButtons($("listArea"));
 
     if (flashId) {
       var el = $("listArea").querySelector('[data-card-id="' + flashId + '"]');
@@ -1333,7 +1422,7 @@
       return;
     }
     var curYear = new Date().getFullYear();
-    var all = listFor();
+    var all = activeListFor();
     var scoped = state.recordScope === "year"
       ? all.filter(function (i) {
         var ref = itemDate(i) || itemAdded(i);
