@@ -45,6 +45,7 @@
   var scrollToId = null;
   var draft = null;
   var draftMode = "edit";
+  var touched = false; // 창에서 고치고 아직 저장하지 않은 내용이 있는 상태
   var autoDate = false; // 완료일을 사용자가 고르지 않고 자동으로 채운 상태
   var NOTE_IMG = null;
   var SUG = {};
@@ -124,6 +125,8 @@
   }
   function itemDate(item) { return item.doneDate || ""; }
   function itemAdded(item) { return item.created ? String(item.created).slice(0, 10) : ""; }
+  // 노션의 상태 값은 "시작 전" 그대로 두고 화면에만 목록 제목과 같은 이름을 쓴다
+  function statusLabel(st) { return st === "시작 전" ? "읽고 싶은 책" : st; }
   function isRec(item) { return item && item.status === "추천"; }
   function isDismissed(item) { return item && item.status === "관심 없음"; }
   function isActiveItem(item) { return !isRec(item) && !isDismissed(item); }
@@ -263,7 +266,7 @@
   function statusLineHTML(item, mode) {
     var st = item.status || "";
     var done = st === "완료";
-    return '<span class="status-line' + (done ? " done" : "") + '">' + esc(st || "미분류") + '</span>';
+    return '<span class="status-line' + (done ? " done" : "") + '">' + esc(statusLabel(st) || "미분류") + '</span>';
   }
 
   function progressBarHTML(item, mode) {
@@ -313,7 +316,7 @@
     if (creator) sub.push(M(m).creatorLabel + " · " + creator);
     if (!isBook(m) && item.platform) sub.push(item.platform);
     else if (itemField(item, m)) sub.push(itemField(item, m));
-    if (item.status && item.status !== "완료") sub.push(item.status);
+    if (item.status && item.status !== "완료") sub.push(statusLabel(item.status));
     var date = item.status === "완료" && itemDate(item) ? fmtDate(itemDate(item)) : (itemAdded(item) ? fmtDate(itemAdded(item)) : "");
     var r = Number(item.rating) || 0;
 
@@ -548,7 +551,7 @@
   function optionsHTML(values, current, includeBlank) {
     var html = includeBlank ? '<option value="">선택 안 함</option>' : "";
     return html + values.map(function (v) {
-      return '<option value="' + esc(v) + '"' + (v === current ? " selected" : "") + '>' + esc(v) + '</option>';
+      return '<option value="' + esc(v) + '"' + (v === current ? " selected" : "") + '>' + esc(statusLabel(v)) + '</option>';
     }).join("");
   }
 
@@ -562,6 +565,7 @@
   }
 
   function setDraftRating(r) {
+    touched = true;
     var v = r > 0 ? Math.max(0.5, Math.min(5, Math.round(r * 2) / 2)) : null;
     draft.rating = v;
     var fill = $("starsFill"), val = $("starsValue"), track = $("starsTrack");
@@ -681,6 +685,7 @@
           var ta = $("fMemo");
           var phrase = list[Number(b.getAttribute("data-phrase"))];
           ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + " " + phrase : phrase;
+          touched = true;
           b.classList.add("used");
           ta.scrollTop = ta.scrollHeight;
         });
@@ -952,6 +957,15 @@
     $("sheet").classList.remove("show");
     draft = null;
     NOTE_IMG = null;
+    touched = false;
+  }
+
+  // 바깥을 누르거나 Esc로 닫을 때. 실수로 닫혀 쓰던 글이 사라지지 않게 먼저 묻는다
+  function dismissSheet() {
+    if ($("saveBtn") && $("saveBtn").disabled) return;
+    var note = $("noteText") && $("noteText").value.trim();
+    if ((touched || note || NOTE_IMG) && !window.confirm("저장하지 않은 내용이 있어요. 닫을까요?")) return;
+    closeDetail();
   }
 
   /* ========== 책 문장 수집 + 인용 카드 생성 ========== */
@@ -1202,7 +1216,7 @@
       + coverHTML(c, state.mode)
       + '<span class="card-body"><h3>' + esc(c.title) + '</h3>'
       + (creator ? '<p class="creator">' + M().creatorLabel + ' · ' + esc(creator) + '</p>' : "")
-      + (own ? '<p class="owned-note">이미 보유 중 · ' + esc(own.status || "등록됨") + '</p>' : "")
+      + (own ? '<p class="owned-note">이미 보유 중 · ' + esc(statusLabel(own.status) || "등록됨") + '</p>' : "")
       + (desc ? '<p class="reason">' + esc(desc) + '</p>' : "")
       + (meta ? '<span class="meta">' + esc(meta) + '</span>' : "")
       + '</span></button>';
@@ -1528,7 +1542,7 @@
       + (rated.length ? " · 평균 별점 <b>★ " + avg.toFixed(1) + "</b>" : "");
 
     var statusPairs = statusesFor().map(function (st) {
-      return [st, scoped.filter(function (i) { return i.status === st; }).length];
+      return [statusLabel(st), scoped.filter(function (i) { return i.status === st; }).length];
     });
     var fieldPairs = fieldsFor().map(function (f) {
       return [f, scoped.filter(function (i) { return itemField(i) === f; }).length];
@@ -1948,9 +1962,12 @@
   })();
 
   /* ========== 공통 이벤트 ========== */
-  $("backdrop").addEventListener("click", closeDetail);
+  var pressedOutside = false; // 창 안에서 글자를 끌어 고르다 바깥에서 놓은 것은 닫지 않는다
+  $("sheet").addEventListener("pointerdown", function (e) { pressedOutside = e.target === this; });
+  $("sheet").addEventListener("click", function (e) { if (pressedOutside && e.target === this) dismissSheet(); });
+  $("sheetPanel").addEventListener("input", function (e) { if (!/^note/.test(e.target.id)) touched = true; });
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && $("sheet").classList.contains("show")) closeDetail();
+    if (e.key === "Escape" && !e.isComposing && $("sheet").classList.contains("show")) dismissSheet();
   });
   $("addBack").addEventListener("click", function () { setView("list"); });
   $("btnSettings").addEventListener("click", openSettings);
