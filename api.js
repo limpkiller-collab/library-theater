@@ -14,9 +14,27 @@
     }
   }
 
+  // 지난번에 받은 목록. 다음에 열 때 서버를 기다리지 않고 먼저 그린다
+  var CACHE_KEY = "library-theater-cache";
+  function readCache() {
+    try { return JSON.parse(localStorage.getItem(CACHE_KEY)) || null; } catch (e) { return null; }
+  }
+  function writeCache(data) {
+    if (!getToken()) return;
+    // 노션에 올린 그림 주소는 한 시간 뒤 끊기므로 저장하지 않는다
+    var text = JSON.stringify(data, function (k, v) {
+      return k === "cover" && /amazonaws|notion/.test(v) ? "" : v;
+    });
+    try { localStorage.setItem(CACHE_KEY, text); } catch (e) { clearCache(); }
+  }
+  function clearCache() {
+    try { localStorage.removeItem(CACHE_KEY); } catch (e) {}
+  }
+
   function setToken(token) {
     try {
       var clean = String(token || "").trim();
+      if (clean !== getToken()) clearCache();
       if (clean) localStorage.setItem(TOKEN_KEY, clean);
       else localStorage.removeItem(TOKEN_KEY);
       return true;
@@ -83,6 +101,9 @@
     getToken: getToken,
     setToken: setToken,
     clearToken: clearToken,
+    readCache: readCache,
+    writeCache: writeCache,
+    clearCache: clearCache,
     call: call,
   };
 })(window);

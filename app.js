@@ -18,6 +18,7 @@
   var DATA = { book: null, video: null };
   var LOADING = { book: false, video: false };
   var ERR = { book: "", video: "" };
+  var REV = { book: 0, video: 0 }; // 화면에서 고친 횟수. 불러오는 동안 바뀌면 받은 목록이 옛것이므로 다시 받는다
 
   var state = {
     mode: "book",
@@ -44,6 +45,7 @@
   var scrollToId = null;
   var draft = null;
   var draftMode = "edit";
+  var autoDate = false; // 완료일을 사용자가 고르지 않고 자동으로 채운 상태
   var NOTE_IMG = null;
   var SUG = {};
   var LIVE = { q: "", seq: 0, timer: null, cache: {}, remote: [], loading: false, err: "" };
@@ -154,8 +156,17 @@
     var msg = emsg(e) || fallbackMsg || "요청에 실패했어요.";
     toast(msg);
     if (e && (e.code === "NO_TOKEN" || e.code === "BAD_TOKEN")) {
+      API.clearCache();
       showTokenGate(true, msg);
     }
+  }
+
+  function saveCache() {
+    API.writeCache({ cfg: CFG, book: DATA.book, video: DATA.video });
+  }
+  function changed(mode) {
+    REV[mode]++;
+    saveCache();
   }
 
   function loadMode(mode, force) {
@@ -163,21 +174,28 @@
     if (LOADING[mode]) return Promise.resolve(DATA[mode] || []);
     LOADING[mode] = true;
     ERR[mode] = "";
-    if (state.mode === mode && state.view !== "add") renderCurrent();
+    if (DATA[mode]) renderSummary();
+    else if (state.mode === mode && state.view !== "add") renderCurrent();
+    var rev = REV[mode];
     return API.call("listItems", mode)
       .then(function (list) {
-        DATA[mode] = Array.isArray(list) ? list : [];
         LOADING[mode] = false;
-        ERR[mode] = "";
-        if (state.mode === mode || state.view === "list" || state.view === "stats") renderCurrent();
-        else renderSummary();
+        if (rev !== REV[mode]) return loadMode(mode, true);
+        list = Array.isArray(list) ? list : [];
+        var same = JSON.stringify(list) === JSON.stringify(DATA[mode]);
+        DATA[mode] = list;
+        saveCache();
+        // 추가 화면을 다시 그리면 입력하던 글이 지워진다
+        if (same || state.view === "add") renderSummary();
+        else renderCurrent();
         return DATA[mode];
       })
       .catch(function (e) {
         LOADING[mode] = false;
         ERR[mode] = emsg(e);
         handleApiError(e, "목록을 불러오지 못했어요.");
-        if (state.mode === mode) renderCurrent();
+        if (DATA[mode]) renderSummary();
+        else if (state.mode === mode) renderCurrent();
         return DATA[mode] || [];
       });
   }
@@ -194,11 +212,23 @@
       return;
     }
     showTokenGate(false);
-    $("summaryLine").textContent = "불러오는 중…";
+    var saved = API.readCache();
+    if (saved) {
+      CFG = Object.assign({}, DEFAULT_CFG, saved.cfg);
+      DATA.book = DATA.book || saved.book;
+      DATA.video = DATA.video || saved.video;
+      renderCurrent();
+    } else {
+      $("summaryLine").textContent = "불러오는 중…";
+    }
+    loadMode("book", true);
+    loadMode("video", true);
     API.call("getConfig")
       .then(function (cfg) {
-        if (cfg) CFG = Object.assign({}, DEFAULT_CFG, cfg);
-        return Promise.all([loadMode("book", true), loadMode("video", true)]);
+        if (!cfg) return;
+        CFG = Object.assign({}, DEFAULT_CFG, cfg);
+        saveCache();
+        if (state.view === "list") renderFieldSelect();
       })
       .catch(function (e) {
         handleApiError(e, "설정을 불러오지 못했어요.");
@@ -344,7 +374,8 @@
       return;
     }
     $("summaryLine").innerHTML = "책 <b>" + books + "권</b>과 작품 <b>" + videos + "편</b>이 쌓인 선반 · 올해 완료 <b>" + doneYear + "작품</b>"
-      + (newRecs ? " · 새 추천 <b>" + newRecs + "작품</b>" : "");
+      + (newRecs ? " · 새 추천 <b>" + newRecs + "작품</b>" : "")
+      + (LOADING.book || LOADING.video ? " · 새로 맞추는 중" : "");
   }
 
   function renderFieldSelect() {
@@ -410,6 +441,7 @@
           .then(function (updated) {
             var L = DATA[mode] || [];
             for (var i = 0; i < L.length; i++) if (L[i].id === id) L[i] = updated;
+            changed(mode);
             flashId = id;
             scrollToId = id;
             renderCurrent();
@@ -432,6 +464,7 @@
           .then(function (updated) {
             var L = DATA[mode] || [];
             for (var i = 0; i < L.length; i++) if (L[i].id === id) L[i] = updated;
+            changed(mode);
             renderCurrent();
             toast("추천 목록에서 제외했어요.");
           })
@@ -560,6 +593,7 @@
     if (!it) return;
     draft = JSON.parse(JSON.stringify(it));
     draftMode = "edit";
+    autoDate = false;
     renderSheet();
   }
 
@@ -575,6 +609,7 @@
     draft.status = isBook() ? "완료" : "완료";
     draft.rating = null;
     draft.doneDate = todayIso();
+    autoDate = true;
     draft.progress = isBook() ? null : "";
     if (!isBook()) draft.platform = draft.platform || "";
     renderSheet();
@@ -753,6 +788,12 @@
       if (e.key === "ArrowLeft" || e.key === "ArrowDown") { setDraftRating((draft.rating || 0) - 0.5); e.preventDefault(); }
     });
     $("starsClear").addEventListener("click", function () { setDraftRating(0); });
+    $("fDate").addEventListener("change", function () { autoDate = false; });
+    $("fStatus").addEventListener("change", function () {
+      var date = $("fDate");
+      if (this.value === m.done && !date.value) { date.value = todayIso(); autoDate = true; }
+      else if (this.value !== m.done && autoDate) { date.value = ""; autoDate = false; }
+    });
     $("fField").addEventListener("change", function () { if ($("fFieldAuto")) $("fFieldAuto").textContent = ""; });
 
     $("saveBtn").addEventListener("click", saveDraft);
@@ -807,8 +848,10 @@
       var L = DATA[mode];
       var idx = -1;
       for (var i = 0; i < L.length; i++) if (L[i].id === saved.id) idx = i;
+      var newlyDone = saved.status === "완료" && (idx < 0 || L[idx].status !== "완료");
       if (idx >= 0) L[idx] = saved;
       else L.unshift(saved);
+      changed(mode);
 
       state.tab = (saved.status === "완료" || saved.status === "중단" || saved.status === "잠시 멈춤") ? "record" : "now";
       flashId = saved.id;
@@ -822,10 +865,55 @@
         renderCurrent();
         toast("저장했어요.");
       }
+      if (newlyDone) confetti();
     }).catch(function (e) {
       btn.disabled = false;
       btn.textContent = draftMode === "new" ? M(mode).place + "에 추가" : "저장";
       handleApiError(e, "저장하지 못했어요.");
+    });
+  }
+
+  function confetti() {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    var old = $("confetti");
+    if (old) old.remove();
+    var c = document.createElement("canvas"), g = c.getContext("2d");
+    var W = window.innerWidth, H = window.innerHeight, scale = Math.min(window.devicePixelRatio || 1, 2);
+    c.id = "confetti";
+    c.setAttribute("aria-hidden", "true");
+    c.width = W * scale;
+    c.height = H * scale;
+    g.scale(scale, scale);
+    document.body.appendChild(c);
+    var colors = ["#e50914", "#ffc83d", "#f4f4f6", "#3ddc97", "#4da3ff", "#ff7ab6"];
+    var bits = [];
+    for (var i = 0; i < Math.min(220, 100 + W / 8); i++) {
+      bits.push({
+        x: Math.random() * W, delay: Math.random() * 1.4, speed: H * (0.42 + Math.random() * 0.3),
+        w: 6 + Math.random() * 6, h: 9 + Math.random() * 8, sway: 12 + Math.random() * 28,
+        phase: Math.random() * 6.28, spin: 3 + Math.random() * 6, color: colors[i % colors.length],
+      });
+    }
+    var start = null;
+    window.requestAnimationFrame(function draw(now) {
+      if (!c.isConnected) return;
+      if (start === null) start = now;
+      var t = (now - start) / 1000, falling = false;
+      g.clearRect(0, 0, W, H);
+      bits.forEach(function (b) {
+        var age = t - b.delay, y = age * b.speed - 20;
+        if (y < H + 20) falling = true;
+        if (age < 0 || y > H + 20) return;
+        g.save();
+        g.translate(b.x + Math.sin(age * 2.4 + b.phase) * b.sway, y);
+        g.rotate(Math.sin(age * 1.7 + b.phase) * 1.2);
+        g.scale(1, Math.cos(age * b.spin + b.phase)); // 종이가 뒤집히며 떨어지는 모양
+        g.fillStyle = b.color;
+        g.fillRect(-b.w / 2, -b.h / 2, b.w, b.h);
+        g.restore();
+      });
+      if (falling) window.requestAnimationFrame(draw);
+      else c.remove();
     });
   }
 
@@ -846,6 +934,7 @@
       API.call("deleteItem", mode, d.id, d.title)
         .then(function () {
           DATA[mode] = (DATA[mode] || []).filter(function (x) { return x.id !== d.id; });
+          changed(mode);
           closeDetail();
           renderCurrent();
           toast("삭제했어요.");
@@ -1394,6 +1483,7 @@
           + (failed ? " · 실패 " + failed + "개" : "")
           + (state.nfRemaining ? " · 남은 작품 " + state.nfRemaining + "개" : " · 모두 정리했어요.");
         DATA.video = null;
+        REV.video++;
         loadMode("video", true);
         if (state.view === "add" && state.addTab === "netflix") renderAdd();
       })
