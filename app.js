@@ -1599,6 +1599,13 @@
       + '<input class="field-input" type="text" readonly value="' + esc(API.getUrl() || "미설정") + '" /></div>'
       + '<div class="full"><label class="flabel" for="setToken">API 토큰</label>'
       + '<input class="field-input" id="setToken" type="password" autocomplete="off" value="' + esc(API.getToken()) + '" placeholder="API_TOKEN 입력" /></div>'
+      + '<div class="full"><div class="ai-box">'
+      + '<div class="ai-box-head"><div class="ai-title">빈 이미지·정보 자동 채우기 (한 번에 25건)</div></div>'
+      + '<p class="creator" style="margin:0 0 10px">표지나 포스터가 없는 항목을 알라딘·카카오·TMDB에서 찾아 메타 정보와 함께 채웁니다.</p>'
+      + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
+      + '<button type="button" class="btn" id="setFillBooks">빈 표지 채우기 (책)</button>'
+      + '<button type="button" class="btn" id="setFillVideos">빈 포스터 채우기 (작품)</button>'
+      + '</div><div class="ai-msg" id="setFillStatus" style="margin-top:8px"></div></div></div>'
       + '</div>'
       + '<div class="sheet-actions">'
       + '<button type="button" class="btn danger" id="setTokenClear">토큰 지우기</button>'
@@ -1629,6 +1636,38 @@
       closeDetail();
       bootstrap();
     });
+    function runFillMissing(kind) {
+      var isBk = kind === "book";
+      var btn = $(isBk ? "setFillBooks" : "setFillVideos");
+      var other = $(isBk ? "setFillVideos" : "setFillBooks");
+      var st = $("setFillStatus");
+      if (!btn || !st) return;
+      btn.disabled = true;
+      if (other) other.disabled = true;
+      st.textContent = (isBk ? "빈 표지를" : "빈 포스터를") + " 찾아 채우는 중… (잠시 걸려요)";
+      API.call(isBk ? "fillMissingCovers" : "fillMissingPosters", 25)
+        .then(function (r) {
+          btn.disabled = false;
+          if (other) other.disabled = false;
+          var done = (r && r.done) || 0;
+          var failed = (r && Array.isArray(r.failed)) ? r.failed : [];
+          var rem = (r && r.remaining) || 0;
+          var msg = done + "건 채움"
+            + (failed.length ? " · 실패 " + failed.length + "건 (" + failed.slice(0, 3).join(", ") + (failed.length > 3 ? " 등" : "") + ")" : "")
+            + (rem ? " · 남은 " + rem + "건 (한 번 더 눌러 주세요)" : " · 모두 확인 완료");
+          st.textContent = msg;
+          loadMode(isBk ? "book" : "video", true);
+          toast(done + "건의 정보를 채웠어요.");
+        })
+        .catch(function (e) {
+          btn.disabled = false;
+          if (other) other.disabled = false;
+          st.textContent = "실패: " + emsg(e);
+          handleApiError(e, "채우기에 실패했어요.");
+        });
+    }
+    $("setFillBooks").addEventListener("click", function () { runFillMissing("book"); });
+    $("setFillVideos").addEventListener("click", function () { runFillMissing("video"); });
   }
 
   /* ========== 하단 캡슐탭 (표준 스펙) ========== */
