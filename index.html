@@ -377,8 +377,8 @@
   }
   @media (prefers-reduced-motion:reduce){*{transition:none !important;animation:none !important}}
 </style>
-<script src="config.js"></script>
-<script src="api.js"></script>
+<script src="config.js?v=20270101"></script>
+<script src="api.js?v=20270101"></script>
 </head>
 <body>
 <aside class="sidebar" id="sidebar" aria-label="주요 화면">
@@ -407,7 +407,7 @@
 
   <div id="tokenGate" class="token-gate hidden">
     <h2>접속 토큰 입력</h2>
-    <p>Apps Script 스크립트 속성에 등록한 <b>API_TOKEN</b>을 한 번 입력하면 이 브라우저에만 저장됩니다. 코드나 저장소에는 남지 않습니다.</p>
+    <p>대시홈 로그인으로 토큰을 받지 못했습니다. 새로고침해도 같으면 Apps Script 스크립트 속성의 <b>API_TOKEN</b>을 직접 입력해 주세요. 이 브라우저에만 저장됩니다.</p>
     <label class="flabel" for="gateTokenInput">API 토큰</label>
     <input class="field-input" id="gateTokenInput" type="password" autocomplete="off" placeholder="토큰을 붙여 넣어 주세요" />
     <div class="row-btns">
@@ -488,6 +488,6 @@
 </div>
 <div class="toast" id="toast" role="status"></div>
 
-<script src="app.js"></script>
+<script src="app.js?v=20270101"></script>
 </body>
 </html>

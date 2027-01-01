@@ -160,8 +160,22 @@
     toast(msg);
     if (e && (e.code === "NO_TOKEN" || e.code === "BAD_TOKEN")) {
       API.clearCache();
-      showTokenGate(true, msg);
+      signInOrGate(msg);
     }
+  }
+
+  // 토큰이 없거나 맞지 않으면 대시홈 로그인으로 먼저 받아 오고, 안 될 때만 입력창을 보인다
+  var signingIn = false;
+  function signInOrGate(msg) {
+    if (signingIn) return;
+    signingIn = true;
+    $("summaryLine").textContent = "대시홈 로그인을 확인하는 중…";
+    API.signIn().then(function (r) {
+      if (r === "moved") return;
+      signingIn = false;
+      if (r === "ok") bootstrap();
+      else showTokenGate(true, msg);
+    });
   }
 
   function saveCache() {
@@ -211,7 +225,7 @@
       return;
     }
     if (!API.getToken()) {
-      showTokenGate(true);
+      signInOrGate();
       return;
     }
     showTokenGate(false);
