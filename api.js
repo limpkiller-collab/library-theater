@@ -47,6 +47,28 @@
     setToken("");
   }
 
+  // 대시홈 로그인으로 토큰을 받는다. 결과: "ok" 새로 받음, "moved" 로그인 화면으로 이동 중, "same" 이미 가진 값과 같음, "fail" 받지 못함
+  var AUTH_URL = String(cfg.authUrl || "");
+  function signIn() {
+    if (!AUTH_URL) return Promise.resolve("fail");
+    // 로그인 쿠키는 대시홈 주소에서만 읽힌다. 다른 주소로 열었으면 대시홈 주소의 서재로 옮겨 간다
+    function move() { location.replace(AUTH_URL + "/go/library"); return "moved"; }
+    if (location.origin !== AUTH_URL) {
+      return Promise.resolve(/\.github\.io$/.test(location.hostname) ? move() : "fail");
+    }
+    return fetch("/api/library-key", { credentials: "same-origin", cache: "no-store" })
+      .then(function (res) {
+        if (res.status === 401) return move();
+        if (!res.ok) return "fail";
+        return res.json().then(function (d) {
+          if (!d || !d.token) return "fail";
+          if (d.token === getToken()) return "same";
+          return setToken(d.token) ? "ok" : "fail";
+        });
+      })
+      .catch(function () { return "fail"; });
+  }
+
   function hasConfig() {
     return !!API_URL;
   }
@@ -88,6 +110,8 @@
             var msg = (json && json.error) ? String(json.error) : "요청을 처리하지 못했습니다.";
             var err = new Error(msg);
             if (/토큰/.test(msg)) err.code = "BAD_TOKEN";
+            // 기다리는 사이에 새 토큰을 받았으면 그 토큰으로 다시 부른다
+            if (err.code === "BAD_TOKEN" && getToken() && getToken() !== token) return call.apply(null, [action].concat(args));
             throw err;
           }
           return json.data;
@@ -101,6 +125,7 @@
     getToken: getToken,
     setToken: setToken,
     clearToken: clearToken,
+    signIn: signIn,
     readCache: readCache,
     writeCache: writeCache,
     clearCache: clearCache,
