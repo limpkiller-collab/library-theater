@@ -47,7 +47,9 @@
   var draftMode = "edit";
   var touched = false; // 창에서 고치고 아직 저장하지 않은 내용이 있는 상태
   var autoDate = false; // 완료일을 사용자가 고르지 않고 자동으로 채운 상태
-  var NOTE_IMG = null;
+  var NOTE_IMGS = [];  // 문장 수집에 올린 사진(data URL). 고른 순서대로 읽는다
+  var NOTE_MAX = 8;
+  var NOTE_DONE = 0;   // 앞에서부터 글로 옮긴 사진 수
   var NOTE_JOB = 0;    // 사진이 바뀌거나 창이 닫히면 늦게 온 변환 결과를 버린다
   var NOTE_READ = "";  // 방금 사진에서 옮긴 글. 다시 읽을 때 이 부분만 바꾼다
   var SUG = {};
@@ -779,13 +781,13 @@
         + '<div id="noteList"><div class="loading-box"><span class="spin"></span><span>문장을 불러오는 중…</span></div></div>'
         + '<div class="note-add">'
         + '<label class="flabel" for="noteText">문장 직접 입력</label>'
-        + '<textarea class="field-input" id="noteText" placeholder="문장을 적거나 책 사진을 올려 보세요. 사진 속 글을 줄바꿈까지 그대로 옮겨 드려요." style="min-height:80px"></textarea>'
-        + '<div class="note-prev hidden" id="notePrev"><img id="notePrevImg" alt=""><button type="button" class="x" id="notePrevX" aria-label="사진 빼기">X</button></div>'
+        + '<textarea class="field-input" id="noteText" placeholder="문장을 적거나 책 사진을 올려 보세요. 여러 장도 한 번에 옮겨 드려요." style="min-height:80px"></textarea>'
+        + '<div class="note-prevs hidden" id="notePrev"></div>'
         + '<p class="note-status hidden" id="noteStatus" role="status"></p>'
         + '<label class="note-keep hidden" id="noteKeepRow"><input type="checkbox" id="noteKeep">사진도 함께 저장</label>'
         + '<input class="field-input" id="noteSrc" type="text" placeholder="예: p.123 · 3장" />'
         + '<div class="note-tools">'
-        + '<label class="btn ghost">사진 첨부<input type="file" accept="image/*" id="noteFile"></label>'
+        + '<label class="btn ghost">사진 첨부<input type="file" accept="image/*" multiple id="noteFile"></label>'
         + '<button type="button" class="btn ghost hidden" id="noteOcr">다시 읽기</button>'
         + '<span style="flex:1"></span>'
         + '<button type="button" class="btn primary" id="noteAdd">문장 남기기</button>'
@@ -974,7 +976,7 @@
     $("backdrop").classList.remove("show");
     $("sheet").classList.remove("show");
     draft = null;
-    NOTE_IMG = null;
+    NOTE_IMGS = [];
     NOTE_JOB++;
     touched = false;
   }
@@ -983,7 +985,7 @@
   function dismissSheet() {
     if ($("saveBtn") && $("saveBtn").disabled) return;
     var note = $("noteText") && $("noteText").value.trim();
-    if ((touched || note || NOTE_IMG) && !window.confirm("저장하지 않은 내용이 있어요. 닫을까요?")) return;
+    if ((touched || note || NOTE_IMGS.length) && !window.confirm("저장하지 않은 내용이 있어요. 닫을까요?")) return;
     closeDetail();
   }
 
@@ -1086,16 +1088,36 @@
     toast("인용 카드 이미지를 저장했어요.");
   }
 
-  function clearNoteImg() {
-    NOTE_IMG = null;
+  function clearNoteImgs() {
+    NOTE_IMGS = [];
     NOTE_JOB++;
     NOTE_READ = "";
+    NOTE_DONE = 0;
     if (!$("notePrev")) return;
-    $("notePrevImg").removeAttribute("src");
     $("noteKeep").checked = false;
-    ["notePrev", "noteOcr", "noteKeepRow"].forEach(function (id) { $(id).classList.add("hidden"); });
+    drawNoteImgs();
     setNoteStatus("");
     setNoteReading(false);
+  }
+
+  function drawNoteImgs() {
+    var many = NOTE_IMGS.length > 1;
+    $("notePrev").innerHTML = NOTE_IMGS.map(function (src, i) {
+      return '<div class="note-prev"><img src="' + src + '" alt="올린 사진 ' + (i + 1) + '">'
+        + (many ? '<span class="n">' + (i + 1) + '</span>' : "")
+        + '<button type="button" class="x" data-note-x="' + i + '" aria-label="사진 ' + (i + 1) + ' 빼기">X</button></div>';
+    }).join("");
+    ["notePrev", "noteOcr", "noteKeepRow"].forEach(function (id) { $(id).classList.toggle("hidden", !NOTE_IMGS.length); });
+  }
+
+  // 읽는 중에 빼면 남은 사진으로 다시 읽고, 다 읽은 뒤에 빼면 옮긴 글은 그대로 둔다
+  function removeNoteImg(i) {
+    var reading = $("noteAdd").disabled;
+    NOTE_IMGS.splice(i, 1);
+    if (i < NOTE_DONE) NOTE_DONE--;
+    if (!NOTE_IMGS.length) { clearNoteImgs(); return; }
+    drawNoteImgs();
+    if (reading) readNoteImgs();
   }
 
   function setNoteStatus(msg, busy) {
@@ -1116,38 +1138,52 @@
   }
 
   // 사진을 고르면(보관함·촬영·파일·붙여넣기) 바로 글로 바꾼다
-  function setNoteImg(file) {
-    if (!file) return;
-    clearNoteImg();
-    var job = NOTE_JOB;
-    loadImageFile(file).then(function (img) {
-      if (job !== NOTE_JOB) return;
-      NOTE_IMG = toCanvas(img, 2000).toDataURL("image/jpeg", 0.88);
-      $("notePrevImg").src = NOTE_IMG;
-      ["notePrev", "noteOcr", "noteKeepRow"].forEach(function (id) { $(id).classList.remove("hidden"); });
-      readNoteImg();
-    }).catch(function (e) { toast(emsg(e)); });
-  }
-
-  function readNoteImg() {
-    if (!NOTE_IMG) return;
+  function addNoteImgs(files) {
+    var list = Array.prototype.slice.call(files || []);
+    var room = NOTE_MAX - NOTE_IMGS.length;
+    if (list.length > room) { toast("사진은 " + NOTE_MAX + "장까지 넣을 수 있어요."); list = list.slice(0, room); }
+    if (!list.length) return;
     var job = ++NOTE_JOB;
     setNoteReading(true);
-    setNoteStatus("사진 속 글을 옮겨 적는 중…", true);
-    API.call("transcribePhoto", NOTE_IMG.split(",")[1], "image/jpeg")
+    setNoteStatus("사진을 준비하는 중…", true);
+    Promise.all(list.map(function (f) {
+      return loadImageFile(f).then(function (img) { return toCanvas(img, 2000).toDataURL("image/jpeg", 0.88); })
+        .catch(function (e) { toast(emsg(e)); return ""; });
+    })).then(function (urls) {
+      if (job !== NOTE_JOB) return;
+      NOTE_IMGS = NOTE_IMGS.concat(urls.filter(Boolean));
+      if (!NOTE_IMGS.length) { clearNoteImgs(); return; }
+      drawNoteImgs();
+      readNoteImgs(true);
+    });
+  }
+
+  // 옮긴 글을 고치지 않았으면 전체를 다시 읽어 바꾼다(쪽을 넘어가는 문장이 이어진다).
+  // 고쳤으면 그 글은 두고, 새로 올린 사진만 읽어 뒤에 붙인다
+  function readNoteImgs(added) {
+    if (!NOTE_IMGS.length) return;
+    var job = ++NOTE_JOB;
+    var ta = $("noteText");
+    var from = added && NOTE_READ && ta.value.indexOf(NOTE_READ) < 0 ? NOTE_DONE : 0;
+    var imgs = NOTE_IMGS.slice(from);
+    if (!imgs.length) { setNoteReading(false); setNoteStatus(""); return; }
+    setNoteReading(true);
+    setNoteStatus((imgs.length > 1 ? "사진 " + imgs.length + "장의 글을" : "사진 속 글을") + " 옮겨 적는 중…", true);
+    API.call("transcribePhoto", imgs.map(function (u) { return u.split(",")[1]; }), "image/jpeg")
       .then(function (r) {
         if (job !== NOTE_JOB) return;
         setNoteReading(false);
         if (!r || !r.text) { setNoteStatus("사진에서 글을 찾지 못했어요. 더 가까이, 반듯하게 찍어 보세요."); return; }
-        var ta = $("noteText");
-        var at = NOTE_READ ? ta.value.indexOf(NOTE_READ) : -1;
+        var at = !from && NOTE_READ ? ta.value.indexOf(NOTE_READ) : -1;
         if (at >= 0) ta.value = ta.value.slice(0, at) + r.text + ta.value.slice(at + NOTE_READ.length);
-        else ta.value = (ta.value ? ta.value + "\n" : "") + r.text;
+        else ta.value = (ta.value ? ta.value + "\n\n" : "") + r.text;
         NOTE_READ = r.text;
+        NOTE_DONE = NOTE_IMGS.length;
         fitNoteText();
+        var bad = (r.drive || []).map(function (n) { return n + from; }).join(", ");
         setNoteStatus(r.engine === "gemini"
           ? "글을 옮겨 적었어요. 책과 비교해 확인한 뒤 남겨 주세요."
-          : "Gemini 대신 기본 문자 인식으로 읽어 줄바꿈이 책과 다를 수 있어요. (" + (r.reason || "이유를 알 수 없음") + ")");
+          : (NOTE_IMGS.length > 1 && bad ? bad + "번 사진은 " : "") + "Gemini 대신 기본 문자 인식으로 읽어 문단이 책과 다를 수 있어요. (" + (r.reason || "이유를 알 수 없음") + ")");
       })
       .catch(function (e) {
         if (job !== NOTE_JOB) return;
@@ -1198,41 +1234,39 @@
   }
 
   function bindNotes(pageId, bookTitle, bookAuthor) {
-    clearNoteImg();
+    clearNoteImgs();
     API.call("listNotes", pageId)
       .then(function (list) { if (draft && draft.id === pageId) drawNotes(list || [], pageId, bookTitle, bookAuthor); })
       .catch(function (e) { if ($("noteList")) $("noteList").innerHTML = '<div class="empty"><strong>불러오지 못했어요</strong><p>' + esc(emsg(e)) + '</p></div>'; });
 
-    $("noteFile").addEventListener("change", function () { setNoteImg(this.files && this.files[0]); this.value = ""; });
-    $("notePrevX").addEventListener("click", clearNoteImg);
-    $("noteText").addEventListener("paste", function (e) {
-      var items = (e.clipboardData && e.clipboardData.items) || [];
-      for (var i = 0; i < items.length; i++) {
-        if (items[i].type && items[i].type.indexOf("image") === 0) {
-          e.preventDefault();
-          setNoteImg(items[i].getAsFile());
-          toast("사진을 붙였어요.");
-          return;
-        }
-      }
+    $("noteFile").addEventListener("change", function () { addNoteImgs(this.files); this.value = ""; });
+    $("notePrev").addEventListener("click", function (e) {
+      var x = e.target.closest("[data-note-x]");
+      if (x) removeNoteImg(Number(x.getAttribute("data-note-x")));
     });
-    $("noteOcr").addEventListener("click", readNoteImg);
+    $("noteText").addEventListener("paste", function (e) {
+      var files = Array.prototype.filter.call((e.clipboardData && e.clipboardData.files) || [], function (f) { return /^image\//.test(f.type); });
+      if (!files.length) return;
+      e.preventDefault();
+      addNoteImgs(files);
+    });
+    $("noteOcr").addEventListener("click", function () { readNoteImgs(); });
     $("noteAdd").addEventListener("click", function () {
       var text = $("noteText").value.trim();
       var src = $("noteSrc").value.trim();
-      var img = NOTE_IMG && $("noteKeep").checked ? NOTE_IMG.split(",")[1] : "";
-      if (!text && !img) { toast(NOTE_IMG ? "글이 비어 있어요. 사진만 남기려면 '사진도 함께 저장'을 켜 주세요." : "문장을 적거나 사진을 넣어 주세요."); return; }
+      var imgs = $("noteKeep").checked ? NOTE_IMGS.map(function (u) { return u.split(",")[1]; }) : [];
+      if (!text && !imgs.length) { toast(NOTE_IMGS.length ? "글이 비어 있어요. 사진만 남기려면 '사진도 함께 저장'을 켜 주세요." : "문장을 적거나 사진을 넣어 주세요."); return; }
       var btn = $("noteAdd");
       btn.disabled = true;
       btn.textContent = "남기는 중…";
-      API.call("addNote", pageId, { text: text, note: src, imageBase64: img, mime: "image/jpeg" })
+      API.call("addNote", pageId, { text: text, note: src, images: imgs, mime: "image/jpeg" })
         .then(function (list) {
           btn.disabled = false;
           btn.textContent = "문장 남기기";
           $("noteText").value = "";
           $("noteSrc").value = "";
           fitNoteText();
-          clearNoteImg();
+          clearNoteImgs();
           drawNotes(list || [], pageId, bookTitle, bookAuthor);
           toast("문장을 남겼어요.");
         })
